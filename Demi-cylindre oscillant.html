@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Demi-cylindre oscillant</title>
+<style>
+:root{
+  --bg:#eef2f4; --panel:#ffffff; --ink:#16282f; --muted:#5b6f77; --line:#c9d5da;
+  --body:#1f7a8c; --body-edge:#0f4a57; --accent:#e4572e; --ground:#16282f; --grid:#dbe4e8;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1b20; --panel:#16272e; --ink:#e6eef1; --muted:#93a8b0; --line:#2b4049;
+    --body:#3fb0c4; --body-edge:#9be3f0; --accent:#ff8a5c; --ground:#e6eef1; --grid:#1c2f37;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1b20; --panel:#16272e; --ink:#e6eef1; --muted:#93a8b0; --line:#2b4049;
+  --body:#3fb0c4; --body-edge:#9be3f0; --accent:#ff8a5c; --ground:#e6eef1; --grid:#1c2f37;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Avenir Next","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.45}
+main{max-width:900px;margin:0 auto;padding:20px 16px 32px}
+h1{font-size:1.5rem;margin:0 0 4px;letter-spacing:-.01em}
+p.sub{margin:0 0 16px;color:var(--muted);max-width:60ch}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+canvas{display:block;width:100%;height:360px}
+.readout{display:flex;flex-wrap:wrap;gap:6px 24px;padding:10px 14px;border-top:1px solid var(--line);
+  font-variant-numeric:tabular-nums;color:var(--muted);font-size:.92rem}
+.readout b{color:var(--ink);font-weight:600}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px 22px;margin-top:16px}
+.ctl label{display:flex;justify-content:space-between;font-size:.95rem;margin-bottom:4px}
+.ctl output{font-weight:600;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.btns{display:flex;gap:10px;margin-top:16px}
+button{font:inherit;padding:9px 18px;border-radius:8px;border:1px solid var(--line);
+  background:var(--panel);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+h2{font-size:1.15rem;margin:28px 0 10px}
+canvas.plot{height:290px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px}
+.tab[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Demi-cylindre oscillant</h1>
+  <p class="sub">Un demi-cylindre plein roule sans glisser sur un plan horizontal. Réglez le rayon, l’angle de départ et la vitesse de la simulation.</p>
+
+  <div class="stage">
+    <canvas id="cv" aria-label="Simulation du demi-cylindre"></canvas>
+    <div class="readout">
+      <span>t = <b id="rt">0,00</b> s</span>
+      <span>θ = <b id="rth">0,0</b> °</span>
+      <span>Période (petits angles) T₀ = <b id="rT0">–</b> s</span>
+      <span>Période réelle T = <b id="rTnl">–</b> s</span>
+      <span>T/T₀ − 1 = <b id="rdev">–</b> %</span>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="ctl">
+      <label for="R">Rayon R <output id="oR"></output></label>
+      <input id="R" type="range" min="20" max="300" step="5" value="100">
+    </div>
+    <div class="ctl">
+      <label for="th0">Angle de départ θ₀ <output id="oth"></output></label>
+      <input id="th0" type="range" min="1" max="60" step="1" value="20">
+    </div>
+    <div class="ctl">
+      <label for="spd">Vitesse <output id="ospd"></output></label>
+      <input id="spd" type="range" min="0.05" max="2" step="0.05" value="1">
+    </div>
+  </div>
+
+  <div class="btns">
+    <button id="play" class="primary">Pause</button>
+    <button id="reset">Relancer</button>
+  </div>
+
+  <h2>Étude de la courbe</h2>
+  <div class="tabs" role="group" aria-label="Choix de la courbe">
+    <button class="tab" data-m="time" aria-pressed="true">θ en fonction de t</button>
+    <button class="tab" data-m="amp" aria-pressed="false">T en fonction de θ₀</button>
+    <button class="tab" data-m="rad" aria-pressed="false">T en fonction de R</button>
+  </div>
+  <div class="stage" style="margin-top:10px">
+    <canvas id="cv2" class="plot" aria-label="Courbe d’étude"></canvas>
+  </div>
+  <p class="sub" id="note" style="margin-top:8px"></p>
+</main>
+
+<script>
+(function(){
+  var g = 9.81;
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  var $ = function(id){return document.getElementById(id)};
+  var fmt = function(x,d){return x.toFixed(d).replace('.',',')};
+
+  var R, a, th, w, t, th0, running = true, speed = 1, last = null;
+
+  function acc(th, w){
+    var s = Math.sin(th), c = Math.cos(th);
+    return -(R*a*s*w*w + g*a*s) / (1.5*R*R - 2*R*a*c);
+  }
+  function step(h){
+    var k1t = w,               k1w = acc(th, w);
+    var k2t = w + h/2*k1w,     k2w = acc(th + h/2*k1t, w + h/2*k1w);
+    var k3t = w + h/2*k2w,     k3w = acc(th + h/2*k2t, w + h/2*k2w);
+    var k4t = w + h*k3w,       k4w = acc(th + h*k3t,   w + h*k3w);
+    th += h/6*(k1t + 2*k2t + 2*k3t + k4t);
+    w  += h/6*(k1w + 2*k2w + 2*k3w + k4w);
+    t  += h;
+  }
+
+  function readParams(){
+    R = $('R').value/1000;
+    a = 4*R/(3*Math.PI);
+    th0 = $('th0').value*Math.PI/180;
+    speed = parseFloat($('spd').value);
+    $('oR').textContent = $('R').value + ' mm';
+    $('oth').textContent = $('th0').value + ' °';
+    $('ospd').textContent = '× ' + fmt(speed,2);
+    var T0 = 2*Math.PI*Math.sqrt(R*(9*Math.PI-16)/(8*g));
+    $('rT0').textContent = fmt(T0,3);
+  }
+  function reset(){ readParams(); th = th0; w = 0; t = 0; last = null; computeStudies(); draw(); }
+
+  function size(){
+    var dpr = window.devicePixelRatio || 1;
+    var W = cv.clientWidth, H = cv.clientHeight;
+    cv.width = W*dpr; cv.height = H*dpr;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    cv2.width = cv2.clientWidth*dpr; cv2.height = cv2.clientHeight*dpr;
+    ctx2.setTransform(dpr,0,0,dpr,0,0);
+  }
+
+  function css(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
+
+  function draw(){
+    var W = cv.clientWidth, H = cv.clientHeight;
+    var s = Math.min(W/1000, 0.85);          // pixels par mm (échelle fixe)
+    var gy = H - 46, cx = W/2;
+    ctx.clearRect(0,0,W,H);
+
+    // quadrillage de repère : un trait tous les 50 mm
+    ctx.lineWidth = 1; ctx.strokeStyle = css('--grid');
+    var step = 50*s;
+    for(var x = cx % step; x < W; x += step){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,gy); ctx.stroke(); }
+    for(var y = gy % step; y > 0; y -= step){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+    // sol
+    ctx.strokeStyle = css('--ground'); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0,gy); ctx.lineTo(W,gy); ctx.stroke();
+
+    // demi-cylindre : O à (R·θ, R), rotation de θ (sens horaire)
+    var r = R*1000*s;
+    ctx.save();
+    ctx.translate(cx + R*th*1000*s, gy - r);
+    ctx.rotate(th);
+    ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI); ctx.closePath();
+    ctx.fillStyle = css('--body'); ctx.globalAlpha = .88; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.lineWidth = 2.5; ctx.strokeStyle = css('--body-edge'); ctx.stroke();
+    // repères sur la face plane pour voir la rotation
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0, r*.92);
+    ctx.lineWidth = 1.5; ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+    // centre de masse G
+    ctx.beginPath(); ctx.arc(0, a*1000*s, 5, 0, 2*Math.PI);
+    ctx.fillStyle = css('--accent'); ctx.fill();
+    // centre O
+    ctx.beginPath(); ctx.arc(0,0,3,0,2*Math.PI); ctx.fillStyle = css('--body-edge'); ctx.fill();
+    ctx.restore();
+
+    // point de contact
+    ctx.beginPath(); ctx.arc(cx + R*th*1000*s, gy, 4, 0, 2*Math.PI);
+    ctx.fillStyle = css('--ground'); ctx.fill();
+
+    // barre d’échelle : 100 mm
+    ctx.strokeStyle = css('--ground'); ctx.lineWidth = 2; ctx.fillStyle = css('--ground');
+    ctx.beginPath(); ctx.moveTo(16, H-18); ctx.lineTo(16+100*s, H-18);
+    ctx.moveTo(16, H-23); ctx.lineTo(16, H-13); ctx.moveTo(16+100*s, H-23); ctx.lineTo(16+100*s, H-13); ctx.stroke();
+    ctx.font = '12px sans-serif'; ctx.fillText('100 mm', 24+100*s, H-14);
+
+    $('rt').textContent = fmt(t,2);
+    $('rth').textContent = fmt(th*180/Math.PI,1);
+    drawStudy();
+  }
+
+  /* ---------- Études : courbes selon R et θ₀ ---------- */
+  var cv2 = document.getElementById('cv2'), ctx2 = cv2.getContext('2d');
+  var mode = 'time', data = {};
+  var NOTES = {
+    time: 'Évolution de θ au cours du temps pour le rayon et l’angle de départ choisis. Le point suit la simulation.',
+    amp:  'Période en fonction de l’angle de départ, à rayon fixé : elle augmente avec θ₀ (non-isochronisme).',
+    rad:  'Période en fonction du rayon, à angle de départ fixé : T est proportionnelle à √R.'
+  };
+
+  function rk(Rv){
+    var aa = 4*Rv/(3*Math.PI);
+    function f(x, v){ var s = Math.sin(x), c = Math.cos(x);
+      return -(Rv*aa*s*v*v + g*aa*s)/(1.5*Rv*Rv - 2*Rv*aa*c); }
+    return function(st, h){
+      var x = st[0], v = st[1];
+      var a1 = v,            b1 = f(x, v);
+      var a2 = v + h/2*b1,   b2 = f(x + h/2*a1, v + h/2*b1);
+      var a3 = v + h/2*b2,   b3 = f(x + h/2*a2, v + h/2*b2);
+      var a4 = v + h*b3,     b4 = f(x + h*a3, v + h*b3);
+      st[0] = x + h/6*(a1 + 2*a2 + 2*a3 + a4);
+      st[1] = v + h/6*(b1 + 2*b2 + 2*b3 + b4);
+    };
+  }
+  function period(Rv, t0){
+    var st = [t0, 0], stp = rk(Rv), h = 0.001, tt = 0, prev;
+    for(var i = 0; i < 40000; i++){
+      prev = st[0]; stp(st, h); tt += h;
+      if(st[0] <= 0) return 4*(tt - h + h*prev/(prev - st[0]));
+    }
+    return NaN;
+  }
+  function T0of(Rv){ return 2*Math.PI*Math.sqrt(Rv*(9*Math.PI - 16)/(8*g)); }
+
+  function computeStudies(){
+    var Tnl = period(R, th0), T0 = T0of(R);
+    data.Tnl = Tnl; data.T0 = T0; data.tmax = 3*Tnl;
+    var st = [th0, 0], stp = rk(R), h = 0.004, n = Math.ceil(data.tmax/h), pts = [[0, th0*180/Math.PI]];
+    for(var i = 1; i <= n; i++){ stp(st, h); pts.push([i*h, st[0]*180/Math.PI]); }
+    data.time = pts;
+    data.amp = []; for(var d = 1; d <= 60; d++) data.amp.push([d, period(R, d*Math.PI/180)]);
+    data.rad = []; for(var r = 20; r <= 300; r += 10) data.rad.push([r, period(r/1000, th0)]);
+    $('rTnl').textContent = fmt(Tnl, 3);
+    $('rdev').textContent = fmt((Tnl/T0 - 1)*100, 1);
+  }
+
+  function ticks(lo, hi, n){
+    var raw = (hi - lo)/n, mag = Math.pow(10, Math.floor(Math.log(raw)/Math.LN10)), nm = raw/mag;
+    var step = (nm < 1.5 ? 1 : nm < 3 ? 2 : nm < 7 ? 5 : 10)*mag, out = [];
+    for(var v = Math.ceil(lo/step)*step; v <= hi + step*1e-6; v += step) out.push(v);
+    return {v: out, dec: step < 1 ? Math.min(3, Math.ceil(-Math.log(step)/Math.LN10 - 1e-9)) : 0};
+  }
+
+  function drawStudy(){
+    var W = cv2.clientWidth, H = cv2.clientHeight, c = ctx2;
+    c.clearRect(0, 0, W, H);
+    if(!data.time) return;
+    var S, xl, yl, names, mk;
+    var cb = css('--body'), ca = css('--accent');
+    if(mode === 'time'){
+      var w0 = 2*Math.PI/data.T0, A = th0*180/Math.PI;
+      S = [{p: data.time, col: cb, d: []},
+           {p: data.time.map(function(q){ return [q[0], A*Math.cos(w0*q[0])]; }), col: ca, d: [6,5]}];
+      xl = 't (s)'; yl = 'θ (°)'; names = ['non linéaire', 'petits angles'];
+      mk = [t % data.tmax, th*180/Math.PI];
+    } else if(mode === 'amp'){
+      S = [{p: data.amp, col: cb, d: []}, {p: [[1, data.T0], [60, data.T0]], col: ca, d: [6,5]}];
+      xl = 'θ₀ (°)'; yl = 'T (s)'; names = ['T non linéaire', 'T₀ petits angles'];
+      mk = [th0*180/Math.PI, data.Tnl];
+    } else {
+      S = [{p: data.rad, col: cb, d: []},
+           {p: data.rad.map(function(q){ return [q[0], T0of(q[0]/1000)]; }), col: ca, d: [6,5]}];
+      xl = 'R (mm)'; yl = 'T (s)'; names = ['T non linéaire', 'T₀ petits angles'];
+      mk = [R*1000, data.Tnl];
+    }
+    var L = 56, Rr = 14, Tp = 30, B = 38, pw = W - L - Rr, ph = H - Tp - B;
+    var xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    S.forEach(function(s){ s.p.forEach(function(q){
+      if(q[0] < xmin) xmin = q[0]; if(q[0] > xmax) xmax = q[0];
+      if(q[1] < ymin) ymin = q[1]; if(q[1] > ymax) ymax = q[1]; }); });
+    if(mode === 'time'){ var ym = Math.max(Math.abs(ymin), Math.abs(ymax)); ymin = -ym; ymax = ym; }
+    var dy = (ymax - ymin) || 1; ymin -= dy*.06; ymax += dy*.06;
+    var X = function(v){ return L + (v - xmin)/(xmax - xmin)*pw; };
+    var Y = function(v){ return Tp + (1 - (v - ymin)/(ymax - ymin))*ph; };
+
+    c.font = '12px sans-serif'; c.lineWidth = 1; c.fillStyle = css('--muted');
+    var tx = ticks(xmin, xmax, 6), ty = ticks(ymin, ymax, 5);
+    c.strokeStyle = css('--grid');
+    c.textAlign = 'center';
+    tx.v.forEach(function(v){ c.beginPath(); c.moveTo(X(v), Tp); c.lineTo(X(v), Tp + ph); c.stroke();
+      c.fillText(fmt(v, tx.dec), X(v), Tp + ph + 16); });
+    c.textAlign = 'right';
+    ty.v.forEach(function(v){ c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(L + pw, Y(v)); c.stroke();
+      c.fillText(fmt(v, ty.dec), L - 6, Y(v) + 4); });
+    c.strokeStyle = css('--ground'); c.lineWidth = 1.5;
+    c.strokeRect(L, Tp, pw, ph);
+
+    c.save(); c.beginPath(); c.rect(L, Tp, pw, ph); c.clip();
+    S.forEach(function(s){
+      c.beginPath(); c.setLineDash(s.d); c.strokeStyle = s.col; c.lineWidth = 2.2;
+      s.p.forEach(function(q, i){ if(i) c.lineTo(X(q[0]), Y(q[1])); else c.moveTo(X(q[0]), Y(q[1])); });
+      c.stroke();
+    });
+    c.setLineDash([3,4]); c.strokeStyle = css('--muted'); c.lineWidth = 1;
+    c.beginPath(); c.moveTo(X(mk[0]), Tp); c.lineTo(X(mk[0]), Tp + ph); c.stroke();
+    c.setLineDash([]);
+    c.restore();
+    c.beginPath(); c.arc(X(mk[0]), Y(mk[1]), 5, 0, 2*Math.PI); c.fillStyle = ca; c.fill();
+    c.lineWidth = 1.5; c.strokeStyle = css('--panel'); c.stroke();
+
+    c.fillStyle = css('--muted'); c.textAlign = 'center';
+    c.fillText(xl, L + pw/2, H - 6);
+    c.save(); c.translate(14, Tp + ph/2); c.rotate(-Math.PI/2); c.fillText(yl, 0, 0); c.restore();
+
+    c.textAlign = 'left';
+    var lx = L;
+    S.forEach(function(s, i){
+      c.setLineDash(s.d); c.strokeStyle = s.col; c.lineWidth = 2.2;
+      c.beginPath(); c.moveTo(lx, 14); c.lineTo(lx + 24, 14); c.stroke(); c.setLineDash([]);
+      c.fillStyle = css('--ink'); c.fillText(names[i], lx + 30, 18);
+      lx += 30 + c.measureText(names[i]).width + 22;
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function(b){
+    b.addEventListener('click', function(){
+      mode = b.getAttribute('data-m');
+      Array.prototype.forEach.call(document.querySelectorAll('.tab'), function(o){
+        o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+      $('note').textContent = NOTES[mode];
+      drawStudy();
+    });
+  });
+  $('note').textContent = NOTES[mode];
+
+  function frame(now){
+    if(running){
+      if(last !== null){
+        var dt = Math.min((now-last)/1000, 0.05) * speed;
+        var n = Math.max(1, Math.ceil(dt/0.002)), h = dt/n;
+        for(var i=0;i<n;i++) step(h);
+      }
+      last = now;
+      draw();
+    } else { last = null; }
+    requestAnimationFrame(frame);
+  }
+
+  ['R','th0'].forEach(function(id){ $(id).addEventListener('input', reset); });
+  $('spd').addEventListener('input', function(){ speed = parseFloat(this.value); $('ospd').textContent = '× ' + fmt(speed,2); });
+  $('reset').addEventListener('click', reset);
+  $('play').addEventListener('click', function(){
+    running = !running; this.textContent = running ? 'Pause' : 'Reprendre';
+  });
+  window.addEventListener('resize', function(){ size(); draw(); });
+
+  size(); reset(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
